@@ -25,6 +25,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "Common.h"
 #include "Decoders.h"
+#include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <unordered_map>
 
@@ -66,7 +68,7 @@ namespace
 static const std::map<std::vector<int16_t>, std::string> magic_map{
         {{ 'w', 'v', 'p', 'k' },                                                     "wv"             },
         {{ 'M', 'P', 'C', 'K' },                                                     "mpc"            },
-        {{ 0xFF, 0xFB },                                                             "mp3"            }, // ÿû, mp3 without ID3 header
+        {{ 0xFF, 0xFB },                                                             "mp3"            }, // ï¿½ï¿½, mp3 without ID3 header
         {{ 'I', 'D', '3' },                                                          "mp3"            }, // mp3 with ID3 header
         {{ 'O', 'g', 'g', 'S' },                                                     "ogg_or_vorbis"  }, // see `match_ogg_subtype`
         {{ 'f', 'L', 'a', 'C' },                                                     "flac"           },
@@ -159,15 +161,22 @@ bool NyquistIO::IsFileSupported(const std::string & path) const
 
 std::string NyquistIO::ParsePathForExtension(const std::string & path) const
 {
-    if (path.find_last_of(".") != std::string::npos) return path.substr(path.find_last_of(".") + 1);
-    return std::string("");
+    std::string ext;
+    if (path.find_last_of(".") != std::string::npos) ext = path.substr(path.find_last_of(".") + 1);
+    // Match extensions case-insensitively (e.g. "Song.MP3", "Track.Flac").
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return ext;
 }
 
 std::shared_ptr<BaseDecoder> NyquistIO::GetDecoderForExtension(const std::string & ext)
 {
-    if (decoderTable.size()) return decoderTable[ext];
-    else throw std::runtime_error("No available decoders.");
-    return nullptr;
+    if (decoderTable.empty()) throw std::runtime_error("No available decoders.");
+    // Use find() rather than operator[] so an unknown extension does not
+    // silently insert (and return) a null decoder that would be dereferenced.
+    auto it = decoderTable.find(ext);
+    if (it == decoderTable.end()) throw UnsupportedExtensionEx();
+    return it->second;
 }
 
 void NyquistIO::AddDecoderToTable(std::shared_ptr<nqr::BaseDecoder> decoder)
